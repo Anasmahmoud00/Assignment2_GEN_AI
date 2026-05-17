@@ -1,12 +1,13 @@
 """
 model/diffusion/train.py
 ------------------------
-Training loop for the Simplified Conditional Diffusion model.
+Training loop for the CGAN model (replacing diffusion).
 
 Run:
     python model/diffusion/train.py
 
-Saves weights to: model/weights/diffusion/diffusion.weights.h5
+Saves weights to: model/weights/diffusion/generator.weights.h5
+                  model/weights/diffusion/discriminator.weights.h5
 """
 
 import os
@@ -20,13 +21,12 @@ sys.path.append(root_path)
 from src.dataset  import load_data
 from src.utils    import set_seed
 from src.evaluate import plot_loss
-from model import build_diffusion_model
+from model.diffusion.model import build_generator, build_discriminator, NOISE_DIM
 
 EPOCHS      = 100
 BATCH_SIZE  = 256
-LR          = 0.001
+LR          = 0.0002
 SEED        = 42
-STEPS       = 100  # Number of diffusion steps
 
 if os.path.exists("data/data.txt"):
     DATA_PATH = "data/data.txt"
@@ -35,63 +35,52 @@ else:
 
 WEIGHTS_DIR = "model/weights/diffusion"
 
-mse_loss_obj = tf.keras.losses.MeanSquaredError()
+bce_loss_obj = tf.keras.losses.BinaryCrossentropy()
 
+def discriminator_loss(real_output, fake_output):
+    real_loss = bce_loss_obj(tf.ones_like(real_output), real_output)
+    fake_loss = bce_loss_obj(tf.zeros_like(fake_output), fake_output)
+    return real_loss + fake_loss
 
-def get_noise_schedule(n_steps):
-    # Linear schedule for beta (noise level)
-    # We start with small noise and end with larger noise
-    beta = np.linspace(0.0001, 0.02, n_steps)
-    alpha = 1.0 - beta
-    alpha_cumprod = np.cumprod(alpha)
-    return tf.constant(alpha_cumprod, dtype=tf.float32)
-
-
-alpha_cumprod = get_noise_schedule(STEPS)
-
-
-def add_noise(real_dates, t_steps):
-    # Formula: noisy = sqrt(alpha_cumprod) * real + sqrt(1 - alpha_cumprod) * noise
-    
-    # Get alpha values for the specific time steps in the batch
-    # We need to reshape for broadcasting
-    a = tf.gather(alpha_cumprod, t_steps)
-    a = tf.reshape(a, [-1, 1])
-    
-    noise = tf.random.normal(tf.shape(real_dates))
-    
-    sqrt_a = tf.sqrt(a)
-    sqrt_one_minus_a = tf.sqrt(1.0 - a)
-    
-    noisy_dates = sqrt_a * real_dates + sqrt_one_minus_a * noise
-    return noisy_dates, noise
-
+def generator_loss(fake_output):
+    return bce_loss_obj(tf.ones_like(fake_output), fake_output)
 
 @tf.function
-def train_step(conditions, real_dates, model, optimizer):
-    batch_size = tf.shape(real_dates)[0]
-    
-    # Pick random time steps for each item in the batch
-    t_steps = tf.random.uniform([batch_size], 0, STEPS, dtype=tf.int32)
-    
-    # Add noise to real dates according to the time steps
-    noisy_dates, target_noise = add_noise(real_dates, t_steps)
-    
-    # Scale time steps to [0, 1] for better model performance
-    t_scaled = tf.cast(t_steps, tf.float32) / float(STEPS)
-    t_scaled = tf.reshape(t_scaled, [-1, 1])
+def train_step(conditions, real_dates, generator, discriminator, g_optimizer, d_optimizer):
+    batch_size = tf.shape(conditions)[0]
+    noise = tf.random.normal([batch_size, NOISE_DIM])
 
-    with tf.GradientTape() as tape:
-        # Predict the noise that was added
-        predicted_noise = model([noisy_dates, conditions, t_scaled], training=True)
-        loss = mse_loss_obj(target_noise, predicted_noise)
+    # Train Discriminator
+    with tf.GradientTape() as d_tape:
+        gen_input = tf.concat([noise, conditions], axis=1)
+        fake_dates = generator(gen_input, training=True)
 
-    train_vars = model.trainable_variables
-    grads = tape.gradient(loss, train_vars)
-    optimizer.apply_gradients(zip(grads, train_vars))
-    
-    return loss
+        real_input = tf.concat([conditions, real_dates], axis=1)
+        fake_input = tf.concat([conditions, fake_dates], axis=1)
 
+        real_output = discriminator(real_input, training=True)
+        fake_output = discriminator(fake_input, training=True)
+
+        d_loss = discriminator_loss(real_output, fake_output)
+
+    d_grads = d_tape.gradient(d_loss, discriminator.trainable_variables)
+    d_optimizer.apply_gradients(zip(d_grads, discriminator.trainable_variables))
+
+    # Train Generator
+    noise_2 = tf.random.normal([batch_size, NOISE_DIM])
+    with tf.GradientTape() as g_tape:
+        gen_input_2 = tf.concat([noise_2, conditions], axis=1)
+        fake_dates_2 = generator(gen_input_2, training=True)
+        
+        fake_input_2 = tf.concat([conditions, fake_dates_2], axis=1)
+        fake_output_2 = discriminator(fake_input_2, training=False)
+
+        g_loss = generator_loss(fake_output_2)
+
+    g_grads = g_tape.gradient(g_loss, generator.trainable_variables)
+    g_optimizer.apply_gradients(zip(g_grads, generator.trainable_variables))
+
+    return d_loss, g_loss
 
 def train():
     set_seed(SEED)
@@ -99,62 +88,60 @@ def train():
     data_all = load_data(DATA_PATH)
     X_train = data_all[0]
     Y_train = data_all[1]
-    X_val   = data_all[2]
-    Y_val   = data_all[3]
     
-    print(f"Training Diffusion on {len(X_train)} samples ...\n")
+    print(f"Training CGAN (in diffusion folder) on {len(X_train)} samples ...\n")
 
-    model = build_diffusion_model()
-    optimizer = tf.keras.optimizers.Adam(LR)
+    generator = build_generator()
+    discriminator = build_discriminator()
 
-    train_losses = []
-    val_losses = []
+    g_optimizer = tf.keras.optimizers.Adam(LR, beta_1=0.5)
+    d_optimizer = tf.keras.optimizers.Adam(LR, beta_1=0.5)
+
+    g_losses = []
+    d_losses = []
 
     for epoch in range(1, EPOCHS + 1):
-        epoch_loss = 0.0
-        n_batches  = 0
+        g_epoch_loss = 0.0
+        d_epoch_loss = 0.0
+        n_batches = 0
 
         for i in range(0, len(X_train), BATCH_SIZE):
             end_idx = i + BATCH_SIZE
             cond_batch = tf.constant(X_train[i : end_idx])
             date_batch = tf.constant(Y_train[i : end_idx])
 
-            loss_val = train_step(cond_batch, date_batch, model, optimizer)
-            epoch_loss = epoch_loss + float(loss_val)
-            n_batches = n_batches + 1
+            d_loss_val, g_loss_val = train_step(
+                cond_batch, date_batch,
+                generator, discriminator,
+                g_optimizer, d_optimizer
+            )
+            
+            d_epoch_loss += float(d_loss_val)
+            g_epoch_loss += float(g_loss_val)
+            n_batches += 1
 
-        epoch_loss = epoch_loss / n_batches
-        
-        # Validation loss (simplified)
-        val_t = tf.random.uniform([len(X_val)], 0, STEPS, dtype=tf.int32)
-        val_noisy, val_noise_target = add_noise(tf.constant(Y_val), val_t)
-        val_t_scaled = tf.cast(val_t, tf.float32) / float(STEPS)
-        val_t_scaled = tf.reshape(val_t_scaled, [-1, 1])
-        
-        val_preds = model([val_noisy, tf.constant(X_val), val_t_scaled], training=False)
-        val_loss = float(mse_loss_obj(val_noise_target, val_preds))
+        d_epoch_loss /= n_batches
+        g_epoch_loss /= n_batches
 
-        train_losses.append(epoch_loss)
-        val_losses.append(val_loss)
+        d_losses.append(d_epoch_loss)
+        g_losses.append(g_epoch_loss)
 
         if epoch % 10 == 0 or epoch == 1:
-            print(f"Epoch {epoch:>3}/{EPOCHS}  Train MSE: {epoch_loss:.4f}  Val MSE: {val_loss:.4f}")
+            print(f"Epoch {epoch:>3}/{EPOCHS}  D-loss: {d_epoch_loss:.4f}  G-loss: {g_epoch_loss:.4f}")
 
-    if not os.path.exists(WEIGHTS_DIR):
-        os.makedirs(WEIGHTS_DIR)
-        
-    save_path = os.path.join(WEIGHTS_DIR, "diffusion.weights.h5")
-    model.save_weights(save_path)
+    os.makedirs(WEIGHTS_DIR, exist_ok=True)
+    
+    generator.save_weights(os.path.join(WEIGHTS_DIR, "generator.weights.h5"))
+    discriminator.save_weights(os.path.join(WEIGHTS_DIR, "discriminator.weights.h5"))
     
     plot_loss(
-        train_losses=train_losses,
-        val_losses=val_losses,
-        model_name="Diffusion",
-        save_path="plots/diffusion_loss.png",
+        train_losses=g_losses,
+        val_losses=d_losses,
+        model_name="CGAN (Diffusion replaced)",
+        save_path="plots/diffusion_cgan_loss.png"
     )
 
-    return model
-
+    return generator
 
 if __name__ == "__main__":
     train()

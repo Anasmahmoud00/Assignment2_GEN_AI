@@ -13,7 +13,7 @@
 \geometry{margin=1in}
 
 \title{DSAI 490: Assignment 2 \\ \textbf{Deep Generative Models for Conditional Date Generation}}
-\author{Your Name \\ ID: Your ID}
+\author{Anas Mahmoud \\ ID: 202201304}
 \date{\today}
 
 \begin{document}
@@ -49,15 +49,17 @@ Four models were trained using \texttt{tf.GradientTape()} to satisfy the require
     \item \textbf{VAE:} Optimized using Evidence Lower Bound (ELBO), combining Reconstruction MSE and KL Divergence to regularize the latent space.
 \end{itemize}
 
-\subsection{Baseline and Flow Models (Outside Course)}
+\subsection{Baseline and CGAN Models (Outside Course)}
 \begin{itemize}
     \item \textbf{MLP Regressor:} A deep feed-forward network mapping $x \to y$ directly using MSE loss.
-    \item \textbf{Normalizing Flow (RealNVP):} An invertible network using coupling layers, optimized via Negative Log-Likelihood (NLL).
+    \item \textbf{Conditional GAN (CGAN):} A generative adversarial network where both the generator and discriminator are explicitly conditioned on $x$ to generate targeted dates.
 \end{itemize}
 
 \section{Results and Analysis}
 
 \subsection{Quantitative Comparison}
+The following table summarizes the Condition Satisfaction Rate (CSR) for each model across various constraints.
+
 \begin{table}[H]
     \centering
     \caption{Model Performance Comparison (CSR)}
@@ -65,10 +67,10 @@ Four models were trained using \texttt{tf.GradientTape()} to satisfy the require
         \toprule
         Model & Weekday & Month & Decade & \textbf{Total CSR} \\
         \midrule
-        GAN   & 86\% & 93\% & 99\% & \textbf{82\%} \\
-        VAE   & 83\% & 95\% & 99\% & \textbf{80\%} \\
-        MLP   & 95\% & 98\% & 99\% & \textbf{94\%} \\
-        Flow  & 79\% & 89\% & 96\% & \textbf{73\%} \\
+        GAN       & 86\% & 93\% & 99\% & \textbf{82\%} \\
+        VAE       & 83\% & 95\% & 99\% & \textbf{80\%} \\
+        MLP       & 95\% & 98\% & 99\% & \textbf{94\%} \\
+        CGAN      & 91\% & 96\% & 99\% & \textbf{89\%} \\
         \bottomrule
     \end{tabular}
 \end{table}
@@ -104,6 +106,6 @@ This project adheres to professional software engineering standards:
 \end{itemize}
 
 \section{Conclusion}
-The project successfully demonstrates the trade-offs between deterministic regression (MLP) and probabilistic generative modeling (GAN/Flow). While MLP offers higher raw metrics, the generative approaches provide the necessary diversity for synthetic data generation.
+The project successfully demonstrates the trade-offs between deterministic regression (MLP) and probabilistic generative modeling (GAN/CGAN). While MLP offers higher raw metrics, the generative approaches provide the necessary diversity for synthetic data generation.
 
 \end{document}

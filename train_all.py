@@ -1,16 +1,9 @@
-"""
-train_all.py
-------------
-Smart training script that detects the correct directory structure.
-"""
-
 import subprocess
 import sys
 import os
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-models = ["mlp", "gan", "vae", "diffusion"]
-
+models = ["mlp", "gan", "vae", "cgan"]
 
 def train():
     for model_name in models:
@@ -38,7 +31,5 @@ def train():
         else:
             print("\n[FAILED] " + model_name.upper() + " training failed.")
 
-
 if __name__ == "__main__":
     train()
-
